@@ -115,13 +115,21 @@ def test_all_failed_yields_missing_winner() -> None:
     assert fr.agreement == 1.0  # both agree it is missing
 
 
-def test_unanimous_missing_is_accepted_as_none() -> None:
+def test_unanimous_missing_is_queued_with_zero_confidence() -> None:
     leaf = flat_leaf("note", str)
-    outputs = make_outputs([("e1", {}), ("e2", {}), ("e3", {})])
-    fr = quorum_field(leaf, outputs, QuorumConfig(min_agreement=0.5))
-    # Everyone agrees the field is absent -> accepted, value None.
-    assert fr.status is EscalationStatus.ACCEPTED
+    nulls = make_outputs(
+        [("e1", {"note": None}), ("e2", {"note": None}), ("e3", {"note": None})]
+    )
+    fr = quorum_field(leaf, nulls, QuorumConfig(min_agreement=0.5))
+    present = make_outputs([("e1", {"a": "x"}), ("e2", {"a": "x"}), ("e3", {"a": "x"})])
+    agreed = quorum_field(flat_leaf("a", str), present, QuorumConfig(min_agreement=0.5))
+    # A real unanimous value stays accepted. All nulls do not count as certainty.
+    assert agreed.status is EscalationStatus.ACCEPTED
+    assert agreed.value == "x"
     assert fr.value is None
+    assert fr.confidence == 0.0
+    assert fr.status is EscalationStatus.NEEDS_REVIEW
+    assert fr.agreement == 1.0
 
 
 # --------------------------------------------------------------------------- #
@@ -262,12 +270,14 @@ def test_empty_keyed_lists_agree_as_missing() -> None:
     leaf = leaves["line_items[*].qty"]
     # Both have empty line_items -> no rows -> unified ``missing`` bucket. An
     # empty object-list means "no rows", the same as an absent/None list, so it
-    # lands in MISSING_KEY (not a concrete ``rows:{}`` bucket) and is accepted.
+    # lands in MISSING_KEY (not a concrete ``rows:{}`` bucket). Agreement is 1,
+    # but a unanimous null is not confidence 1: it needs review.
     rows: dict[str, list] = {"line_items": []}
     outputs = make_outputs([("e1", rows), ("e2", rows)])
     fr = quorum_field(leaf, outputs, QuorumConfig(min_agreement=0.5))
     assert fr.agreement == 1.0
-    assert fr.status is EscalationStatus.ACCEPTED
+    assert fr.confidence == 0.0
+    assert fr.status is EscalationStatus.NEEDS_REVIEW
     assert fr.winning_key == MISSING_KEY
     assert all(v.missing for v in fr.votes)
 
@@ -292,7 +302,8 @@ def test_empty_keyed_list_unifies_with_absent_and_none() -> None:
     assert all(v.missing for v in fr.votes)
     assert {v.normalized_key for v in fr.votes} == {MISSING_KEY}
     assert fr.agreement == 1.0
-    assert fr.status is EscalationStatus.ACCEPTED
+    assert fr.confidence == 0.0
+    assert fr.status is EscalationStatus.NEEDS_REVIEW
     assert fr.value is None
 
 
@@ -324,7 +335,8 @@ def test_absent_list_field_unifies_as_missing() -> None:
     assert fr.winning_key == MISSING_KEY
     assert all(v.missing for v in fr.votes)
     assert fr.agreement == 1.0
-    assert fr.status is EscalationStatus.ACCEPTED
+    assert fr.confidence == 0.0
+    assert fr.status is EscalationStatus.NEEDS_REVIEW
     assert fr.value is None
 
 
@@ -337,7 +349,8 @@ def test_none_list_field_unifies_as_missing() -> None:
     assert fr.winning_key == MISSING_KEY
     assert all(v.missing for v in fr.votes)
     assert fr.agreement == 1.0
-    assert fr.status is EscalationStatus.ACCEPTED
+    assert fr.confidence == 0.0
+    assert fr.status is EscalationStatus.NEEDS_REVIEW
 
 
 def test_absent_list_field_distinct_from_malformed_list() -> None:

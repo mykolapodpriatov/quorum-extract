@@ -147,6 +147,15 @@ def _merge_re_quorum(
     return re.model_copy(update={"status": status, "value": value})
 
 
+def _unanimous_null(fr: FieldResult) -> bool:
+    """Every voter returned null. A person reviews it. Another model is not called."""
+    return (
+        fr.winning_key == MISSING_KEY
+        and fr.confidence == 0.0
+        and fr.status is EscalationStatus.NEEDS_REVIEW
+    )
+
+
 def _merge_consensus(
     leaf: LeafPath,
     base: FieldResult,
@@ -264,7 +273,9 @@ def cascade_corpus(
         }
 
         contested = sorted(
-            path for path, fr in field_results.items() if fr.status is not EscalationStatus.ACCEPTED
+            path
+            for path, fr in field_results.items()
+            if fr.status is not EscalationStatus.ACCEPTED and not _unanimous_null(fr)
         )
 
         if contested and strong_spec is not None and config.escalate_tier is not None:
