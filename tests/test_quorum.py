@@ -117,9 +117,7 @@ def test_all_failed_yields_missing_winner() -> None:
 
 def test_unanimous_missing_is_queued_with_zero_confidence() -> None:
     leaf = flat_leaf("note", str)
-    nulls = make_outputs(
-        [("e1", {"note": None}), ("e2", {"note": None}), ("e3", {"note": None})]
-    )
+    nulls = make_outputs([("e1", {"note": None}), ("e2", {"note": None}), ("e3", {"note": None})])
     fr = quorum_field(leaf, nulls, QuorumConfig(min_agreement=0.5))
     present = make_outputs([("e1", {"a": "x"}), ("e2", {"a": "x"}), ("e3", {"a": "x"})])
     agreed = quorum_field(flat_leaf("a", str), present, QuorumConfig(min_agreement=0.5))
