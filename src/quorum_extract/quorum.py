@@ -342,26 +342,32 @@ def quorum_field(
 ) -> FieldResult:
     """Reconcile one leaf path into a :class:`FieldResult` (pre-calibration).
 
-    The returned status is ``accepted`` iff ``agreement >= min_agreement`` (and
-    the winning bucket is not ``missing`` -- a field that everyone agrees is
-    absent is accepted as ``None`` but still meets quorum). Calibration gating
-    (``min_confidence``) and escalation are applied later by the cascade.
+    Status is ``accepted`` when agreement meets the threshold and the winning
+    value is not null. A unanimous null or missing vote has confidence 0 and
+    ``needs_review``, so the field is queued for a person. Calibration gating
+    and escalation still run later in the cascade.
     """
     votes = collect_votes(leaf, outputs, list_indices)
     winning_key, winning_count, k = tally(votes, outputs)
     agreement = winning_count / k if k else 0.0
     value = _value_for_key(winning_key, votes, outputs)
-    status = (
-        EscalationStatus.ACCEPTED
-        if agreement >= config.min_agreement
-        else EscalationStatus.NEEDS_REVIEW
-    )
+    all_null = k > 0 and winning_key == MISSING_KEY and winning_count == k
+    if all_null:
+        status = EscalationStatus.NEEDS_REVIEW
+        confidence = 0.0
+    else:
+        status = (
+            EscalationStatus.ACCEPTED
+            if agreement >= config.min_agreement
+            else EscalationStatus.NEEDS_REVIEW
+        )
+        confidence = None
     return FieldResult(
         path=leaf.path,
         value=value,
         votes=votes,
         agreement=agreement,
-        confidence=None,
+        confidence=confidence,
         status=status,
         winning_key=winning_key,
     )
