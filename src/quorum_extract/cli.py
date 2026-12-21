@@ -240,6 +240,16 @@ def calibrate(
             _err.print(f"[red]bad holdout:[/red] {exc}")
             raise typer.Exit(code=2) from exc
 
+    previous = None
+    if test and baseline is not None:
+        try:
+            previous = AgreementCalibrator.load(baseline)
+            if not previous.is_fitted:
+                raise ValueError("baseline has no fitted models")
+        except (OSError, ValueError, KeyError) as exc:
+            _err.print(f"[red]could not load baseline calibrator:[/red] {exc}")
+            raise typer.Exit(code=2) from exc
+
     cal = AgreementCalibrator(method=method, fingerprint=fp, min_examples=min_examples)  # type: ignore[arg-type]
     try:
         cal.fit(train)
@@ -258,13 +268,8 @@ def calibrate(
         f"Held-out ({scores.n} examples): brier={scores.brier:.4f} ece={scores.ece:.4f} "
         "(lower is better)"
     )
-    if baseline is None:
+    if previous is None:
         return
-    try:
-        previous = AgreementCalibrator.load(baseline)
-    except (OSError, ValueError, KeyError) as exc:
-        _err.print(f"[red]could not load baseline calibrator:[/red] {exc}")
-        raise typer.Exit(code=2) from exc
     before = evaluate_calibrator(previous, test)
     _out.print(f"Baseline on the same holdout: brier={before.brier:.4f} ece={before.ece:.4f}")
     delta_brier = scores.brier - before.brier
