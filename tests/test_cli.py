@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from typer.testing import CliRunner
 
 from quorum_extract.cli import app
@@ -842,11 +843,13 @@ def test_calibrate_compares_against_a_baseline(tmp_path) -> None:  # type: ignor
     assert "brier " in second.output
 
 
-def test_calibrate_rejects_an_unreadable_baseline(tmp_path) -> None:  # type: ignore[no-untyped-def]
+@pytest.mark.parametrize("contents", ["", "  \n", "{}", '{"method":"isotonic","models":{}}'])
+def test_calibrate_rejects_an_invalid_baseline(tmp_path, contents: str) -> None:  # type: ignore[no-untyped-def]
     labeled = tmp_path / "labels.jsonl"
     _write_labels(labeled, _label_rows(40, seed=6))
     bogus = tmp_path / "bogus.json"
-    bogus.write_text("{}", encoding="utf-8")
+    bogus.write_text(contents, encoding="utf-8")
+    out = tmp_path / "cal.json"
 
     res = runner.invoke(
         app,
@@ -855,7 +858,7 @@ def test_calibrate_rejects_an_unreadable_baseline(tmp_path) -> None:  # type: ig
             "--labeled",
             str(labeled),
             "--out",
-            str(tmp_path / "cal.json"),
+            str(out),
             "--holdout",
             "0.25",
             "--baseline",
@@ -865,3 +868,5 @@ def test_calibrate_rejects_an_unreadable_baseline(tmp_path) -> None:  # type: ig
 
     assert res.exit_code == 2
     assert "baseline" in res.output.lower()
+    assert "brier=" not in res.output
+    assert not out.exists()
