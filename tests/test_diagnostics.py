@@ -133,10 +133,20 @@ def _dashboard_corpus() -> list[RecordResult]:
 
 def test_csv_stable_column_order_and_row_order() -> None:
     rows = list(csv.reader(StringIO(render_diagnostics_csv(_dashboard_corpus()))))
-    # Header column order is stable and matches the module constant.
-    assert tuple(rows[0]) == _DIAGNOSTIC_COLUMNS
-    # Rows are ordered by descending contention: vendor (1.0) before total (0.0).
-    assert [r[0] for r in rows[1:]] == ["vendor", "total"]
+    # Pin the exported schema independently of the writer's column constant.
+    assert rows == [
+        [
+            "path",
+            "contention_rate",
+            "mean_agreement",
+            "n_contested",
+            "n_records",
+            "systematically_contested",
+            "top_disagreement_keys",
+        ],
+        ["vendor", "1.0000", "0.4500", "2", "2", "true", "k (2)"],
+        ["total", "0.0000", "1.0000", "0", "2", "false", ""],
+    ]
 
 
 def test_csv_threshold_flags_systematically_contested() -> None:
