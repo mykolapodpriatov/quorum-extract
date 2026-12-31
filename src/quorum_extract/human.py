@@ -2,7 +2,7 @@
 
 A simple, auditable, file-backed queue (plan 3.5):
 
-* :class:`ReviewQueue` is a JSONL of ``(doc_id, path, candidates)`` items for
+* :class:`ReviewQueue` is a JSONL of items keyed by ``(doc_id, path)`` for
   fields that reached ``needs_review``.
 * A human resolves an item, which appends a ``(doc_id, path, value)`` line to a
   **separate** ``resolved-overrides.jsonl``.
@@ -22,6 +22,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
+from shutil import copymode
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from .types import EscalationStatus, RecordResult
@@ -34,14 +36,23 @@ class ReviewItem:
     doc_id: str
     path: str
     candidates: list[Any]
+    reason: str | None = None
 
     def to_json(self) -> str:
-        return json.dumps({"doc_id": self.doc_id, "path": self.path, "candidates": self.candidates})
+        row = {"doc_id": self.doc_id, "path": self.path, "candidates": self.candidates}
+        if self.reason is not None:
+            row["reason"] = self.reason
+        return json.dumps(row)
 
     @classmethod
     def from_json(cls, line: str) -> ReviewItem:
         d = json.loads(line)
-        return cls(doc_id=d["doc_id"], path=d["path"], candidates=list(d.get("candidates", [])))
+        return cls(
+            doc_id=d["doc_id"],
+            path=d["path"],
+            candidates=list(d.get("candidates", [])),
+            reason=d.get("reason"),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,25 +79,39 @@ class ReviewQueue:
         self.path = Path(path)
 
     def push(self, item: ReviewItem) -> None:
-        """Append one item to the queue file (created if absent)."""
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(item.to_json() + "\n")
+        """Add or replace one field without moving it in the queue."""
+        self.extend([item])
 
     def extend(self, items: Iterable[ReviewItem]) -> None:
-        """Append many items."""
-        with self.path.open("a", encoding="utf-8") as fh:
-            for item in items:
-                fh.write(item.to_json() + "\n")
+        """Keep the latest item per (document, field) in first-seen order."""
+        queued = self._by_field()
+        for item in items:
+            queued[item.doc_id, item.path] = item
+
+        # Publish the whole batch only after every item has serialized.
+        target = self.path.resolve()
+        with TemporaryDirectory(dir=target.parent) as directory:
+            pending = Path(directory) / "queue.jsonl"
+            with pending.open("w", encoding="utf-8") as fh:
+                for item in queued.values():
+                    fh.write(item.to_json() + "\n")
+            if target.exists():
+                copymode(target, pending)
+            pending.replace(target)
+
+    def _by_field(self) -> dict[tuple[str, str], ReviewItem]:
+        queued: dict[tuple[str, str], ReviewItem] = {}
+        if self.path.exists():
+            with self.path.open(encoding="utf-8") as fh:
+                for line in fh:
+                    if line.strip():
+                        item = ReviewItem.from_json(line)
+                        queued[item.doc_id, item.path] = item
+        return queued
 
     def load(self) -> list[ReviewItem]:
-        """Read all queued items (empty list if the file does not exist)."""
-        if not self.path.exists():
-            return []
-        return [
-            ReviewItem.from_json(line)
-            for line in self.path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+        """Read the queue, including legacy files with repeated fields."""
+        return list(self._by_field().values())
 
 
 _QUEUE_COLUMNS = ("doc_id", "path", "candidates")
@@ -101,9 +126,8 @@ def render_queue(items: Sequence[ReviewItem], fmt: str) -> str:
     """Render an unresolved review queue as ``csv``, ``json``, or ``md``.
 
     An empty queue is still a valid export: a header-only CSV, ``[]`` JSON, or
-    a header-only Markdown table. ``ReviewItem`` only stores ``doc_id``,
-    ``path``, and ``candidates`` -- there is no confidence/disagreement field
-    to include.
+    a header-only Markdown table. All three formats export the same
+    columns: ``doc_id``, ``path``, and ``candidates``.
     """
     if fmt == "csv":
         buf = StringIO()

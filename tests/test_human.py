@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -46,6 +47,43 @@ def test_queue_push_and_load(tmp_path) -> None:  # type: ignore[no-untyped-def]
     assert len(items) == 2
     assert items[0].doc_id == "d1"
     assert items[1].candidates == [100, 200]
+
+
+def test_queue_roundtrip_and_replace(tmp_path: Path) -> None:
+    path = tmp_path / "queue.jsonl"
+    item = ReviewItem("d1", "vendor", ["ACME", "Globex"], reason="disagreement")
+    ReviewQueue(path).push(item)
+    [stored] = ReviewQueue(path).load()
+    assert stored.path == "vendor"
+    assert stored.reason == "disagreement"
+    assert stored.candidates == ["ACME", "Globex"]
+
+    updated = ReviewItem("d1", "vendor", ["ACME", None], reason="missing value")
+    ReviewQueue(path).push(updated)
+    assert ReviewQueue(path).load() == [updated]
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_queue_replaces_only_the_same_document_and_field(tmp_path: Path) -> None:
+    path = tmp_path / "queue.jsonl"
+    path.write_text('{"doc_id": "d1", "path": "total", "candidates": [10]}\n', encoding="utf-8")
+    queue = ReviewQueue(path)
+    assert queue.load() == [ReviewItem("d1", "total", [10])]
+
+    other_field = ReviewItem("d1", "vendor", ["ACME"])
+    other_doc = ReviewItem("d2", "total", [50])
+    latest = ReviewItem("d1", "total", [30, 40])
+    queue.extend([other_field, ReviewItem("d1", "total", [20]), other_doc, latest])
+    assert queue.load() == [latest, other_field, other_doc]
+
+
+def test_failed_queue_batch_leaves_previous_items_intact(tmp_path: Path) -> None:
+    queue = ReviewQueue(tmp_path / "queue.jsonl")
+    original = ReviewItem("d1", "total", [10])
+    queue.push(original)
+    with pytest.raises(TypeError):
+        queue.extend([ReviewItem("d1", "total", [20]), ReviewItem("d2", "total", [object()])])
+    assert queue.load() == [original]
 
 
 def test_load_missing_queue_is_empty(tmp_path) -> None:  # type: ignore[no-untyped-def]
