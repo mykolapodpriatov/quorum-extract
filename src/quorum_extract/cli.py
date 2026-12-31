@@ -111,7 +111,7 @@ def run(
     fmt: Annotated[str, typer.Option("--format", "-f", help="term|md|json.")] = "term",
     queue: Annotated[
         Path | None,
-        typer.Option("--queue", help="Append needs-review items to this JSONL queue."),
+        typer.Option("--queue", help="Add or update fields in this JSONL review queue."),
     ] = None,
     concurrency: Annotated[
         int,
